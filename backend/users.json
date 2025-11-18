@@ -1,0 +1,57 @@
+[
+  {
+    "id": "1695d5a2-1d0e-4281-aaf1-469db3abfe05",
+    "name": "Dhruv",
+    "email": "dhruvrajput9560@gmail.com",
+    "passwordHash": "$2a$10$H.LRDX7uOjCgN5LwJ1U7Je9bO5fjX1ggulK/VzMpMPR1AKvAh2qqW",
+    "createdAt": "2025-11-18T09:37:27.197Z"
+  },
+  {
+    "id": "d7d7ade7-80cf-44bf-9453-b40172953508",
+    "name": "prerit",
+    "email": "prerit9311@gmail.com",
+    "passwordHash": "$2a$10$JY2oBG8zgkZQoDIKYxUSBOnW4nouq.I5CAM9tnh7kAhskeq0OFsqO",
+    "createdAt": "2025-11-18T09:42:56.516Z",
+    "role": "customer"
+  },
+  {
+    "id": "e2604acd-ec36-4244-b83b-6d4d200e409d",
+    "name": "Vani",
+    "email": "vanirajput510@gmail.com",
+    "passwordHash": "$2a$10$CUU8M4mvuQWG57n2Vkbau.IJJ2x6nRlcQyKUFI4rhczLVmlY4NnGC",
+    "createdAt": "2025-11-18T10:04:57.851Z",
+    "role": "creator"
+  },
+  {
+    "id": "31057296-b535-4047-a095-cfea872909e8",
+    "name": "adarsh",
+    "email": "adarshapril123@gmail.com",
+    "passwordHash": "$2a$10$Z9lHV75aR6Y2d2DWBoouvujIZZP8oLS/wqe24ZYoAu3cKJn31IT9W",
+    "createdAt": "2025-11-18T10:15:59.740Z",
+    "role": "creator"
+  },
+  {
+    "id": "5ed0e957-a92f-4c8c-9a06-8a4c49bd18d5",
+    "name": "Ashish rawat",
+    "email": "ashishrawat421@gmail.com",
+    "passwordHash": "$2a$10$0u.sVZK3pm5fBLNMOqZNdu5oRvfBVl9LA2aBqsEybdKtkyMnQzn56",
+    "createdAt": "2025-11-18T10:17:09.207Z",
+    "role": "creator"
+  },
+  {
+    "id": "ed7f3bbf-10bf-4b6c-ba42-46f4faf8f61d",
+    "name": "Gaurav",
+    "email": "gauravaggarwal888@gmail.com",
+    "passwordHash": "$2a$10$bJM3oZe2X4NTCqFHOKw0iul4WZ7cal9J8jCvhgOdd6Bm7JMbUlCMK",
+    "createdAt": "2025-11-18T10:21:14.259Z",
+    "role": "customer"
+  },
+  {
+    "id": "87ce8fb3-10b9-476b-8873-2c4566f20376",
+    "name": "simmi",
+    "email": "simmi@gmail.com",
+    "passwordHash": "$2a$10$3CbQuwWA3.R36Rf/dAog.uA/6ABOTd2MNndoO/QZi1BoElcY5sWLu",
+    "createdAt": "2025-11-18T10:38:03.280Z",
+    "role": "customer"
+  }
+]

@@ -6,12 +6,16 @@ const express = require('express');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { v4: uuidv4 } = require('uuid');
+const { randomUUID } = require('crypto');
 const cors = require('cors');
+const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3001', 10);
+const HOST = '0.0.0.0'; // Listen on all network interfaces
 const MAX_UPLOAD_MB = parseInt(process.env.MAX_UPLOAD_MB || '500', 10);
+const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
 // Status constants
 const STATUS = {
@@ -25,16 +29,67 @@ const STATUS = {
 app.use(cors());
 app.use(express.json({ limit: '5mb' })); // small JSON bodies expected
 
-// Directories
+// Directories / data files
 const uploadsDir = path.join(__dirname, 'uploads');
 const templatesDir = path.join(__dirname, 'templates');
 const outputsDir = path.join(__dirname, 'outputs');
 const jobsDir = path.join(__dirname, 'jobs');
+const usersFile = path.join(__dirname, 'users.json');
+const templatesIndexFile = path.join(__dirname, 'templates.json');
+const purchasesFile = path.join(__dirname, 'purchases.json');
+
 [uploadsDir, templatesDir, outputsDir, jobsDir].forEach((dir) => {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
 });
+
+// Ensure JSON data files exist
+if (!fs.existsSync(usersFile)) fs.writeFileSync(usersFile, JSON.stringify([]));
+if (!fs.existsSync(templatesIndexFile)) fs.writeFileSync(templatesIndexFile, JSON.stringify([]));
+if (!fs.existsSync(purchasesFile)) fs.writeFileSync(purchasesFile, JSON.stringify([]));
+
+function safeReadJson(filePath, fallback = []) {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch (e) {
+    console.error(`Failed to read JSON file ${filePath}:`, e);
+    return fallback;
+  }
+}
+
+function safeWriteJson(filePath, data) {
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2));
+}
+
+// Users helpers
+function readUsers() {
+  return safeReadJson(usersFile, []);
+}
+
+function writeUsers(users) {
+  safeWriteJson(usersFile, users);
+}
+
+// Template index helpers
+function readTemplatesIndex() {
+  return safeReadJson(templatesIndexFile, []);
+}
+
+function writeTemplatesIndex(templates) {
+  safeWriteJson(templatesIndexFile, templates);
+}
+
+// Purchases helpers
+function readPurchases() {
+  return safeReadJson(purchasesFile, []);
+}
+
+function writePurchases(purchases) {
+  safeWriteJson(purchasesFile, purchases);
+}
 
 // Simple request logger (very helpful)
 app.use((req, res, next) => {
@@ -104,7 +159,7 @@ const storage = multer.diskStorage({
     else cb(null, uploadsDir);
   },
   filename: (req, file, cb) => {
-    const uniqueName = `${Date.now()}-${uuidv4()}${path.extname(file.originalname)}`;
+    const uniqueName = `${Date.now()}-${randomUUID()}${path.extname(file.originalname)}`;
     cb(null, uniqueName);
   },
 });
@@ -245,6 +300,111 @@ async function processVideo(jobId, mediaPath, templatePath, params) {
 // Health
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
+// --- Auth middleware ---
+function authRequired(requiredRole) {
+  return (req, res, next) => {
+    const header = req.headers.authorization || '';
+    const [, token] = header.split(' ');
+    if (!token) {
+      return res.status(401).json({ error: 'Missing Authorization header' });
+    }
+    try {
+      const payload = jwt.verify(token, JWT_SECRET);
+      req.user = payload;
+      if (requiredRole && payload.role !== requiredRole) {
+        return res.status(403).json({ error: 'Forbidden: insufficient role' });
+      }
+      next();
+    } catch (err) {
+      console.error('Auth error:', err);
+      return res.status(401).json({ error: 'Invalid or expired token' });
+    }
+  };
+}
+
+// --- Simple auth (file-based, demo only) ---
+app.post('/api/auth/signup', async (req, res) => {
+  try {
+    const { name, email, password, role } = req.body || {};
+    if (!email || !password || !name) {
+      return res.status(400).json({ error: 'Name, email and password are required' });
+    }
+
+    const users = readUsers();
+    const existing = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+    if (existing) {
+      return res.status(409).json({ error: 'Email already registered' });
+    }
+
+    // Basic role handling: default to "customer" if not provided / invalid
+    const normalizedRole =
+      role && (role === 'creator' || role === 'customer') ? role : 'customer';
+
+    const passwordHash = await bcrypt.hash(password, 10);
+    const user = {
+      id: randomUUID(),
+      name,
+      email,
+      passwordHash,
+      createdAt: new Date().toISOString(),
+      role: normalizedRole,
+    };
+    users.push(user);
+    writeUsers(users);
+
+    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
+    return res.status(201).json({
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (err) {
+    console.error('Signup error:', err);
+    return res.status(500).json({
+      error: 'Failed to create account',
+      details: err && err.message ? err.message : String(err),
+    });
+  }
+});
+
+app.post('/api/auth/signin', async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'Email and password are required' });
+    }
+
+    const users = readUsers();
+    const user = users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+    if (!user) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const ok = await bcrypt.compare(password, user.passwordHash);
+    if (!ok) {
+      return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    const token = jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '7d' });
+    return res.json({
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        role: user.role || 'customer',
+      },
+    });
+  } catch (err) {
+    console.error('Signin error:', err);
+    return res.status(500).json({ error: 'Failed to sign in' });
+  }
+});
+
 // Debug info route (show where server is running + env + directories)
 app.get('/api/debug', (req, res) => {
   const info = {
@@ -284,6 +444,91 @@ app.post('/api/upload-template', (req, res, next) => {
       return next(error);
     }
   });
+});
+
+// Register a template in the marketplace (creator only, after upload-template)
+// Expects: { templateId, name, price }
+app.post('/api/templates', authRequired('creator'), (req, res) => {
+  try {
+    const { templateId, name, price } = req.body || {};
+    if (!templateId || !name) {
+      return res.status(400).json({ error: 'templateId and name are required' });
+    }
+
+    const templates = readTemplatesIndex();
+    const existing = templates.find((t) => t.templateId === templateId);
+    if (existing) {
+      return res.status(409).json({ error: 'Template already registered' });
+    }
+
+    const numericPrice = typeof price === 'number' ? price : parseFloat(price || '0') || 0;
+
+    const templateEntry = {
+      id: randomUUID(),
+      templateId,
+      name,
+      ownerId: req.user.id,
+      price: numericPrice,
+      createdAt: new Date().toISOString(),
+    };
+    templates.push(templateEntry);
+    writeTemplatesIndex(templates);
+
+    return res.status(201).json(templateEntry);
+  } catch (err) {
+    console.error('Create template error:', err);
+    return res.status(500).json({ error: 'Failed to register template' });
+  }
+});
+
+// Public list of templates
+app.get('/api/templates', (req, res) => {
+  const templates = readTemplatesIndex();
+  return res.json(templates);
+});
+
+// Templates owned by current creator
+app.get('/api/me/templates', authRequired('creator'), (req, res) => {
+  const templates = readTemplatesIndex().filter((t) => t.ownerId === req.user.id);
+  return res.json(templates);
+});
+
+// Purchase a template (customer only)
+app.post('/api/templates/:templateId/purchase', authRequired('customer'), (req, res) => {
+  try {
+    const { templateId } = req.params;
+    const templates = readTemplatesIndex();
+    const template = templates.find((t) => t.id === templateId || t.templateId === templateId);
+    if (!template) {
+      return res.status(404).json({ error: 'Template not found' });
+    }
+
+    const purchases = readPurchases();
+    const already = purchases.find((p) => p.userId === req.user.id && p.templateId === template.id);
+    if (already) {
+      return res.status(200).json(already);
+    }
+
+    const purchase = {
+      id: randomUUID(),
+      userId: req.user.id,
+      templateId: template.id,
+      createdAt: new Date().toISOString(),
+    };
+    purchases.push(purchase);
+    writePurchases(purchases);
+
+    return res.status(201).json(purchase);
+  } catch (err) {
+    console.error('Purchase template error:', err);
+    return res.status(500).json({ error: 'Failed to purchase template' });
+  }
+});
+
+// Purchases of current user (customer)
+app.get('/api/me/purchases', authRequired(), (req, res) => {
+  const purchases = readPurchases().filter((p) => p.userId === req.user.id);
+  return res.json(purchases);
 });
 
 // Render endpoint (expects multipart: file + template; params optional)
@@ -352,7 +597,7 @@ app.post('/api/render', (req, res, next) => {
 
         console.log(`✅ Files validated - Media: ${mediaStats.size} bytes, Template: ${templateStats.size} bytes`);
 
-        const jobId = uuidv4();
+        const jobId = randomUUID();
         console.log(`🆔 Created job ID: ${jobId}`);
 
         saveJob(jobId, { id: jobId, status: STATUS.PENDING, progress: 0, message: 'Job created, starting processing...' });
@@ -441,9 +686,13 @@ process.on('unhandledRejection', (reason, p) => {
 });
 
 // Start server
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log('=======================================================');
-  console.log(`QuickReel backend listening at http://localhost:${PORT}`);
+  console.log(`QuickReel backend listening on port ${PORT}`);
+  console.log(`Access via:`);
+  console.log(`- http://localhost:${PORT}`);
+  console.log(`- http://127.0.0.1:${PORT}`);
+  console.log(`- http://${require('os').hostname()}.local:${PORT} (if on local network)`);
   console.log(`PID: ${process.pid} | Node: ${process.version} | Platform: ${process.platform}`);
   console.log(`Uploads: ${uploadsDir}`);
   console.log(`Templates: ${templatesDir}`);
@@ -452,8 +701,38 @@ const server = app.listen(PORT, () => {
   console.log('=======================================================');
 });
 
-// For completeness: log server 'listening' event with address info
+// Log server 'listening' event with address info
 server.on('listening', () => {
   const addr = server.address();
   console.log('Server address info:', addr);
+  
+  // Additional network interface info
+  const ifaces = require('os').networkInterfaces();
+  Object.keys(ifaces).forEach((ifname) => {
+    ifaces[ifname].forEach((iface) => {
+      if ('IPv4' === iface.family && !iface.internal) {
+        console.log(`Network: http://${iface.address}:${PORT} (${ifname})`);
+      }
+    });
+  });
+});
+
+// Handle server errors
+server.on('error', (error) => {
+  if (error.syscall !== 'listen') {
+    throw error;
+  }
+
+  switch (error.code) {
+    case 'EACCES':
+      console.error(`Port ${PORT} requires elevated privileges`);
+      process.exit(1);
+      break;
+    case 'EADDRINUSE':
+      console.error(`Port ${PORT} is already in use`);
+      process.exit(1);
+      break;
+    default:
+      throw error;
+  }
 });
